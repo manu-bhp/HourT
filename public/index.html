@@ -166,6 +166,8 @@ select{width:100%;min-height:44px;padding:10px 14px;border-radius:16px;border:1p
 footer.maker{width:100%;text-align:center}
 .cal button.met{border:1px solid #e8b93c}
 .ig{color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px;display:inline-block;padding:6px 2px}
+.cal button small{pointer-events:none}
+.wide:disabled{opacity:.35}label.fix{text-align:left}label.fix select{display:block;margin-top:4px}
 </style>
 </head>
 <body>
@@ -240,7 +242,7 @@ footer.maker{width:100%;text-align:center}
 <section><h2>Start over</h2><button id="reset">Delete all data</button></section>
 </div>
 </div>
-<footer class="maker"><i class="logo" role="img" aria-label="Silhouette"></i><span>Built by <a class="ig" href="https://www.instagram.com/manu_bhp/" target="_blank" rel="noopener">Manu</a> · © 2026 <a class="ig" href="https://www.instagram.com/silhouett_mt/" target="_blank" rel="noopener">Silhouette Labs</a></span><span>Version 1.2</span><a href="#" class="about">About</a></footer>
+<footer class="maker"><i class="logo" role="img" aria-label="Silhouette"></i><span>Built by <a class="ig" href="https://www.instagram.com/manu_bhp/" target="_blank" rel="noopener">Manu</a> · © 2026 <a class="ig" href="https://www.instagram.com/silhouett_mt/" target="_blank" rel="noopener">Silhouette Labs</a></span><span>Version 1.2.1</span><a href="#" class="about">About</a></footer>
 </div>
 </main>
 <div id="focus" hidden><div class="num" id="big"></div><div class="row"><button class="main" id="fpause"></button><button id="fstop">Stop and save</button><button id="fexit">Exit focus</button></div></div>
@@ -276,15 +278,54 @@ function save(){stamp();persist();push();render();}
 const onDay=d=>data.logs.filter(l=>l.date===d),sum=a=>a.reduce((t,l)=>t+l.min,0),total=d=>sum(onDay(d));
 function openSheet(html){$('box').innerHTML=html;$('sheet').hidden=false;}
 const closeSheet=()=>$('sheet').hidden=true;
+// returns the subject's name, adding it if it is new
+function addSubject(name){
+ const v=name.trim().slice(0,30);if(!v)return'';
+ const same=data.subs.find(s=>s.toLowerCase()===v.toLowerCase());if(same)return same;
+ data.subs.push(v);save();return v;
+}
+let asked=false;const startedAt=Date.now();
+function askSubjects(){
+ const list=data.logs.filter(l=>!l.sub).sort((a,b)=>b.date.localeCompare(a.date));
+ if(asked||!list.length||document.body.classList.contains('locked')||!$('sheet').hidden||!(cloud.ready||Date.now()-startedAt>7000))return;
+ asked=true;const chosen={};
+ const draw=()=>{
+  const opts=sel=>'<option value="">Choose subject</option>'+data.subs.map((s,i)=>`<option value="${i}"${s===sel?' selected':''}>${esc(s)}</option>`).join('');
+  openSheet(`<div class="grab"></div><h2>Add subjects to past sessions</h2><label class="fix">Set all to<select id="all">${opts('')}</select></label><div class="row"><input id="nsub" maxlength="30" placeholder="New subject" aria-label="New subject" style="flex:1"><button id="nadd">+ Add</button></div>`+
+   list.map((l,i)=>`<label class="fix">${nice(l.date)} · ${fmt(l.min)}<select data-i="${i}">${opts(chosen[l.id])}</select></label>`).join('')+
+   '<button class="main wide" id="ok">Save</button><button class="plain" id="no">Later</button>');
+  const ready=()=>$('ok').disabled=!Object.values(chosen).some(Boolean);
+  $('box').querySelectorAll('[data-i]').forEach(x=>x.onchange=()=>{chosen[list[x.dataset.i].id]=data.subs[x.value]||'';ready();});
+  $('all').onchange=()=>{const s=data.subs[$('all').value];if(!s)return;list.forEach(l=>chosen[l.id]=s);$('box').querySelectorAll('[data-i]').forEach(x=>x.value=$('all').value);ready();};
+  $('nadd').onclick=()=>{if(addSubject($('nsub').value))draw();else toast('Type a subject name.');};
+  $('no').onclick=closeSheet;
+  $('ok').onclick=()=>{
+   data.logs.forEach(l=>{if(!l.sub&&chosen[l.id])l.sub=chosen[l.id];});closeSheet();save();toast('✓ Subjects saved');
+  };
+  ready();
+ };
+ draw();
+}
+setInterval(askSubjects,1500);
 function saveSheet(min,date,done){
- let sub='';
- openSheet(`<div class="grab"></div><h2>${date===studyDay()?'Today’s':nice(date)} session</h2><div class="step"><button id="less" aria-label="5 minutes less">−</button><b class="num" id="amt">${fmt(min)}</b><button id="more" aria-label="5 minutes more">+</button></div><div class="row">${data.subs.map((s,i)=>`<button data-s="${i}">${esc(s)}</button>`).join('')}</div><button class="main wide" id="ok">Save</button><button class="plain" id="no">Cancel</button>`);
- const set=v=>{min=v;$('amt').textContent=fmt(min);};
+ let sub='',adding=false;
+ openSheet(`<div class="grab"></div><h2>${date===studyDay()?'Today’s':nice(date)} session</h2><div class="step"><button id="less" aria-label="5 minutes less">−</button><b class="num" id="amt">${fmt(min)}</b><button id="more" aria-label="5 minutes more">+</button></div><p class="soft">Pick a subject</p><div class="row" id="chips"></div><div class="row" id="addbox" hidden><input id="nsub" maxlength="30" placeholder="New subject" aria-label="New subject" style="flex:1"><button id="nadd">Add</button></div><button class="main wide" id="ok">Save</button><button class="plain" id="no">Cancel</button>`);
+ const set=v=>{min=v;$('amt').textContent=fmt(min);$('ok').disabled=!!min&&!sub;};
  $('less').onclick=()=>set(Math.max(0,min-5));$('more').onclick=()=>set(Math.min(1440,min+5));
- $('box').querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{sub=sub===data.subs[b.dataset.s]?'':data.subs[b.dataset.s];$('box').querySelectorAll('[data-s]').forEach(x=>x.className=data.subs[x.dataset.s]===sub?'on':'');});
+ const ready=()=>$('ok').disabled=!!min&&!sub;
+ function chips(){
+  $('chips').innerHTML=data.subs.map((s,i)=>`<button data-s="${i}" class="${s===sub?'on':''}">${esc(s)}</button>`).join('')+'<button id="plus" aria-label="Add a subject">+</button>';
+  $('chips').querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{sub=data.subs[b.dataset.s];chips();});
+  $('plus').onclick=()=>{adding=!adding;$('addbox').hidden=!adding;if(adding)$('nsub').focus();};
+  ready();
+ }
+ const add=()=>{const v=addSubject($('nsub').value);if(!v)return toast('Type a subject name.');sub=v;$('nsub').value='';adding=false;$('addbox').hidden=true;chips();};
+ $('nadd').onclick=add;$('nsub').onkeydown=e=>{if(e.key==='Enter')add();};
+ chips();
  $('no').onclick=closeSheet;
  $('ok').onclick=()=>{
   if(!min){closeSheet();done();return;}
+  if(!sub)return toast('Pick a subject first.');
   if(total(date)+min>1440)return toast('That’s more than 24 hours in one day.');
   const was={rank:levelInfo().rank,level:levelInfo().level,total:total(date),best:bestDay(date).min};data.logs.push({id:uid(),date,min,sub});sel=date;view=new Date(date+'T00:00');view.setDate(1);closeSheet();done();save();const now=total(date),lv=levelInfo().level;
   const news=lv>was.level?'Level up! '+rankName(lv):was.best&&was.total<=was.best&&now>was.best?'New personal best!':was.total<data.goal&&now>=data.goal?'Daily goal reached!':'';
@@ -461,8 +502,9 @@ function review(){
   names.map(x=>{const v=sum(logs.filter(l=>l.sub===x));return`<div class="row between" style="margin-top:12px"><span>${esc(x||'No subject')}</span><b>${fmt(v)}</b></div><div class="bar" style="width:${a?v/a*100:0}%"></div>`;}).join('');
 }
 $('period').onchange=review;
-const pickDay=e=>{const d=e.target.dataset.d;if(d){sel=d;render();}};
-$('graph').onclick=$('cal').onclick=pickDay;
+const pickDay=e=>{const c=e.target.closest('[data-d]');if(c){sel=c.dataset.d;render();}};
+$('graph').onclick=pickDay;
+$('cal').onclick=e=>{if(e.target.closest('[data-d]')){pickDay(e);$('daytotal').closest('section').scrollIntoView({behavior:'smooth',block:'center'});}};
 $('list').onclick=e=>{
  const b=e.target.closest('[data-e]');if(!b)return;const l=data.logs.find(x=>x.id===b.dataset.id);if(!l)return;
  data.logs=data.logs.filter(x=>x!==l);save();toast('Session deleted',()=>{data.logs.push(l);save();});
@@ -505,7 +547,10 @@ $('export').onclick=()=>{
 function bring(text){
  try{
   const inc=clean(JSON.parse(text)),all=new Map(data.logs.map(l=>[l.id,l]));inc.logs.forEach(l=>all.set(l.id,l));
-  data={...data,exam:inc.exam||data.exam,goal:inc.goal,target:inc.target,setup:true,subs:[...new Set([...data.subs,...inc.subs])],logs:[...all.values()]};closeSheet();save();toast('Data imported');
+  // imported days keep the goal that came with them
+  const goals={...data.goals},had=new Set(data.logs.map(l=>l.date));
+  inc.logs.forEach(l=>{if(inc.goals[l.date])goals[l.date]=inc.goals[l.date];else if(!had.has(l.date))goals[l.date]=inc.goal;});
+  data={...data,goals,exam:inc.exam||data.exam,goal:inc.goal,target:inc.target,setup:true,subs:[...new Set([...data.subs,...inc.subs])],logs:[...all.values()]};closeSheet();save();toast('Data imported');
  }catch(e){toast('That isn’t a study backup.');}
 }
 $('file').onchange=async()=>{const f=$('file').files[0];if(f)bring(await f.text());$('file').value='';};
