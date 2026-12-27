@@ -240,7 +240,7 @@ footer.maker{width:100%;text-align:center}
 <section><h2>Start over</h2><button id="reset">Delete all data</button></section>
 </div>
 </div>
-<footer class="maker"><i class="logo" role="img" aria-label="Silhouette"></i><span>Built by <a class="ig" href="https://www.instagram.com/manu_bhp/" target="_blank" rel="noopener">Manu</a> · © 2026 <a class="ig" href="https://www.instagram.com/silhouett_mt/" target="_blank" rel="noopener">Silhouette Labs</a></span><span>Version 1.1</span><a href="#" class="about">About</a></footer>
+<footer class="maker"><i class="logo" role="img" aria-label="Silhouette"></i><span>Built by <a class="ig" href="https://www.instagram.com/manu_bhp/" target="_blank" rel="noopener">Manu</a> · © 2026 <a class="ig" href="https://www.instagram.com/silhouett_mt/" target="_blank" rel="noopener">Silhouette Labs</a></span><span>Version 1.2</span><a href="#" class="about">About</a></footer>
 </div>
 </main>
 <div id="focus" hidden><div class="num" id="big"></div><div class="row"><button class="main" id="fpause"></button><button id="fstop">Stop and save</button><button id="fexit">Exit focus</button></div></div>
@@ -257,11 +257,11 @@ const fmt=n=>Math.floor(n/60)+'h '+String(n%60).padStart(2,'0')+'m';
 const nice=d=>new Date(d+'T00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'});
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const blank=()=>({goals:{},dayStart:4,v:2,gone:{},st:0,exam:'2027-08-03',theme:'',goal:900,target:3000,start:'',subs:['Physics','Chemistry','Combined Maths'],setup:false,backup:0,logs:[]});
+const blank=()=>({cur:0,sent:{},mig:false,goals:{},dayStart:4,v:2,gone:{},st:0,exam:'2027-08-03',theme:'',goal:900,target:3000,start:'',subs:['Physics','Chemistry','Combined Maths'],setup:false,backup:0,logs:[]});
 let data=blank(),canSave=true,timer={start:0,acc:0},pick=0,sel='',view=new Date();view.setDate(1);
 function clean(o){
  if(!o||!Array.isArray(o.logs))throw 0;
- return{goals:Object.fromEntries(Object.entries(o.goals||{}).filter(([d,v])=>isDate(d)&&v>=30&&v<=1440)),dayStart:Number.isInteger(o.dayStart)&&o.dayStart>=0&&o.dayStart<=6?o.dayStart:4,gone:o.gone&&typeof o.gone==='object'?{...o.gone}:{},st:+o.st||0,v:+o.v||0,target:o.target>=10&&o.target<=10000?o.target:3000,start:isDate(o.start)?o.start:'',exam:isDate(o.exam)?o.exam:'',theme:['light','dark'].includes(o.theme)?o.theme:'',goal:o.goal>=30&&o.goal<=1440?o.goal:900,
+ return{cur:+o.cur||0,sent:o.sent&&typeof o.sent==='object'?{...o.sent}:{},mig:!!o.mig,goals:Object.fromEntries(Object.entries(o.goals||{}).filter(([d,v])=>isDate(d)&&v>=30&&v<=1440)),dayStart:Number.isInteger(o.dayStart)&&o.dayStart>=0&&o.dayStart<=6?o.dayStart:4,gone:o.gone&&typeof o.gone==='object'?{...o.gone}:{},st:+o.st||0,v:+o.v||0,target:o.target>=10&&o.target<=10000?o.target:3000,start:isDate(o.start)?o.start:'',exam:isDate(o.exam)?o.exam:'',theme:['light','dark'].includes(o.theme)?o.theme:'',goal:o.goal>=30&&o.goal<=1440?o.goal:900,
  subs:Array.isArray(o.subs)?o.subs.filter(s=>typeof s==='string'):[],setup:!!o.setup,backup:+o.backup||0,
  logs:o.logs.filter(l=>l&&isDate(l.date)&&Number.isInteger(l.min)&&l.min>0&&l.min<=1440).map(l=>({id:String(l.id),date:l.date,min:l.min,sub:typeof l.sub==='string'?l.sub:'',t:+l.t||0}))};
 }
@@ -512,7 +512,7 @@ $('file').onchange=async()=>{const f=$('file').files[0];if(f)bring(await f.text(
 $('paste').onclick=()=>bring($('text').value);
 $('reset').onclick=()=>{
  openSheet('<h2>Delete all data?</h2><p>This removes every session and setting on this device'+(cloud.user?' and in your cloud account':'')+'.</p><div class="row"><button id="no">Keep my data</button><button class="main" id="yes">Delete everything</button></div>');
- $('no').onclick=closeSheet;$('yes').onclick=()=>{data={...blank(),theme:data.theme,setup:true};canSave=true;$('text').value='';clear();closeSheet();save();toast('All data deleted');};
+ $('no').onclick=closeSheet;$('yes').onclick=()=>{data={...blank(),theme:data.theme,setup:true};canSave=true;$('text').value='';clear();closeSheet();save();if(cloud.user&&cloud.wipe)cloud.wipe();toast('All data deleted');};
 };
 function load(){
  try{const s=localStorage.getItem(KEY);data=s?clean(JSON.parse(s)):blank();
@@ -548,12 +548,78 @@ function merge(a,b){
  const s=a.st>b.st?a:b,goals={...(s===a?b:a).goals,...s.goals};
  return{...a,exam:s.exam,goal:s.goal,target:s.target,subs:s.subs,dayStart:s.dayStart,st:s.st,goals,gone,logs:[...map.values()].filter(l=>!(l.id in gone&&gone[l.id]>=(l.t||0)))};
 }
-function push(){
- if(!cloud.ready)return;clearTimeout(cloud.wait);
- cloud.wait=setTimeout(()=>{
-  const body=pack(data);if(body===cloud.last)return;
-  cloud.write(cloud.ref,{data:body,updated:Date.now()}).then(()=>{cloud.last=body;cloudUI('✓ Saved to the cloud');}).catch(cloudError);
- },600);
+// 1.2 sync: one small record per month plus one for settings, and only changes are downloaded
+const hash=s=>{let n=5381;for(let i=0;i<s.length;i++)n=(n*33^s.charCodeAt(i))>>>0;return n+':'+s.length;};
+const monthKeys=d=>[...new Set([...d.logs.map(l=>l.date.slice(0,7)),...Object.keys(d.goals).map(k=>k.slice(0,7)),...Object.keys(d.sent).filter(k=>k!=='settings')])];
+function part(d,k){
+ if(k==='settings')return JSON.stringify({exam:d.exam,goal:d.goal,target:d.target,subs:d.subs,dayStart:d.dayStart,st:d.st,gone:Object.fromEntries(Object.entries(d.gone).sort())});
+ return JSON.stringify({logs:d.logs.filter(l=>l.date.startsWith(k)).sort((a,b)=>(a.date+a.id).localeCompare(b.date+b.id)).map(l=>({id:l.id,date:l.date,min:l.min,sub:l.sub,t:l.t||0})),
+  goals:Object.fromEntries(Object.entries(d.goals).filter(([x])=>x.startsWith(k)).sort())});
+}
+let flying={};
+function flush(){
+ clearTimeout(cloud.wait);if(!cloud.ready)return Promise.resolve();
+ if(cloud.legacy){const body=pack(data);if(body===cloud.last)return Promise.resolve();
+  return cloud.write(cloud.ref,{data:body,updated:Date.now()}).then(()=>{cloud.last=body;cloudUI('✓ Saved to the cloud');}).catch(cloudError);}
+ const uid=cloud.user.uid;
+ return Promise.all(['settings',...monthKeys(data)].map(k=>{
+  const body=part(data,k),h=hash(body);if(data.sent[k]===h||flying[k]===h)return;flying[k]=h;
+  return cloud.write(cloud.doc(k),{data:body,updated:cloud.now()}).then(()=>{
+   if(flying[k]===h)delete flying[k];if(!cloud.user||cloud.user.uid!==uid)return;
+   data.sent[k]=h;persist();cloudUI('✓ Saved to the cloud');
+  }).catch(e=>{delete flying[k];cloudError(e);});
+ }));
+}
+// a few quick changes become one write
+function push(){if(!cloud.ready)return;clearTimeout(cloud.wait);cloud.wait=setTimeout(flush,3000);}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();});
+function adopt(next){if(pack(next)!==pack(data)){data=next;remember();persist();render();}else data=next;}
+function startSync(F,db,uid){
+ const legacyRef=F.doc(db,'users',uid),col=F.collection(db,'users',uid,'months');
+ cloud.ref=legacyRef;cloud.doc=k=>F.doc(db,'users',uid,'months',k);cloud.now=F.serverTimestamp;cloud.legacy=false;flying={};
+ let stop,moving=false,hasSettings=false,off=false;
+ const q=F.query(col,F.where('updated','>',F.Timestamp.fromMillis(Math.max(0,data.cur-60000))));
+ // copy the old single record across once; it is left in place as a backup
+ async function migrate(){
+  moving=true;
+  try{
+   const s=await F.getDoc(legacyRef);if(off)return;
+   if(s.exists()){const old=clean(JSON.parse(s.data().data));adopt(hasSettings?merge(old,data):merge(data,old));remember();persist();}
+   cloud.ready=true;await flush();
+   const all=await F.getDocsFromServer(col);if(off)return;
+   const ids=new Set();all.docs.forEach(d=>{if(d.id!=='settings')JSON.parse(d.data().data).logs.forEach(l=>ids.add(l.id));});
+   if(data.logs.every(l=>ids.has(l.id))){data.mig=true;persist();}
+  }catch(e){if(!off)cloudError(e);}
+  moving=false;
+ }
+ // if the new rules are not published yet, keep syncing the old way
+ function oldWay(){
+  cloud.legacy=true;
+  stop=F.onSnapshot(legacyRef,{includeMetadataChanges:true},snap=>{
+   if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+   try{cloud.last='';if(snap.exists()){const r=clean(JSON.parse(snap.data().data));cloud.last=pack(r);adopt(merge(data,r));}cloud.ready=true;cloudUI('✓ Saved to the cloud');push();}catch(e){cloudError(e);}
+  },cloudError);
+ }
+ stop=F.onSnapshot(q,{includeMetadataChanges:true},snap=>{
+  if(snap.metadata.fromCache)return;
+  try{
+   const r={...data,logs:[],goals:{},gone:{}},seen={};let got=false,cur=data.cur;
+   snap.docs.forEach(d=>{
+    if(d.metadata.hasPendingWrites)return;
+    const raw=d.data().data,o=JSON.parse(raw);got=true;seen[d.id]=hash(raw);cur=Math.max(cur,d.data().updated.toMillis());
+    if(d.id==='settings'){hasSettings=true;Object.assign(r,{exam:o.exam,goal:o.goal,target:o.target,subs:o.subs,dayStart:o.dayStart,st:o.st,gone:o.gone});}
+    else{r.logs.push(...o.logs);Object.assign(r.goals,o.goals);}
+   });
+   if(got){const next=merge(data,clean(r));next.sent={...data.sent,...seen};next.cur=cur;adopt(next);persist();}
+   if(!data.mig){if(!moving)migrate();return;}
+   cloud.ready=true;cloudUI('✓ Saved to the cloud');push();
+  }catch(e){cloudError(e);}
+ },e=>{if(e&&e.code==='permission-denied')oldWay();else cloudError(e);});
+ cloud.wipe=async()=>{
+  data.mig=true;persist();
+  try{const all=await F.getDocsFromServer(col);await Promise.all(all.docs.filter(d=>d.id!=='settings').map(d=>F.deleteDoc(d.ref)));await F.deleteDoc(legacyRef);}catch(e){cloudError(e);}
+ };
+ return()=>{off=true;stop();};
 }
 const wasIn=()=>{try{return !!localStorage.getItem('hourt-uid');}catch(e){return false;}};
 function lock(v){document.body.classList.toggle('locked',v);if(v){closeSheet();$('focus').hidden=true;}}
@@ -586,19 +652,8 @@ async function startCloud(){
     if(old&&old!==user.uid){data={...blank(),theme:data.theme};remember();persist();}
     localStorage.setItem('hourt-uid',user.uid);
    }catch(e){}
-   cloud.ref=F.doc(db,'users',user.uid);cloudUI('Syncing…');render();
-   stop=F.onSnapshot(cloud.ref,{includeMetadataChanges:true},snap=>{
-    if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
-    try{
-     cloud.last='';
-     if(snap.exists()){
-      const remote=clean(JSON.parse(snap.data().data));cloud.last=pack(remote);
-      const next=merge(data,remote);
-      if(pack(next)!==pack(data)){data=next;remember();persist();render();}
-     }
-     cloud.ready=true;cloudUI('✓ Saved to the cloud');push();
-    }catch(e){cloudError(e);}
-   },cloudError);
+   cloudUI('Syncing…');render();
+   stop=startSync(F,db,user.uid);
   });
  }catch(e){
   $('cstat').textContent='Cloud is unavailable right now. Check your internet and reopen the app.';
